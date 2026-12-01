@@ -236,6 +236,30 @@ def serialize_current_job(job):
     )
 
 
+def get_worker_current_job(worker):
+    """Return the job a worker is running, for workers on any rq version.
+
+    rq 3 tracks a worker's current job in its execution records and no longer
+    writes ``current_job`` to the worker hash. Workers still running rq 2.x
+    only write that hash field, so fall back to it when the rq 3 lookup finds
+    nothing.
+    """
+    job = worker.get_current_job()
+    if job is not None:
+        return job
+    legacy_job_id = worker.connection.hget(worker.key, "current_job")
+    if not legacy_job_id:
+        return None
+    if isinstance(legacy_job_id, bytes):
+        legacy_job_id = legacy_job_id.decode()
+    try:
+        return Job.fetch(
+            legacy_job_id, serializer=config.serializer, connection=worker.connection
+        )
+    except NoSuchJobError:
+        return None
+
+
 def remove_none_values(input_dict):
     return dict(((k, v) for k, v in input_dict.items() if v is not None))
 
@@ -663,7 +687,7 @@ def list_workers(instance_number):
                 pid=worker.pid,
                 queues=serialize_queue_names(worker),
                 state=str(worker.get_state()),
-                current_job=serialize_current_job(worker.get_current_job()),
+                current_job=serialize_current_job(get_worker_current_job(worker)),
                 last_heartbeat=worker.last_heartbeat,
                 birth_date=worker.birth_date,
                 successful_job_count=worker.successful_job_count,
